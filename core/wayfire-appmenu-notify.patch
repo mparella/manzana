@@ -1,0 +1,15 @@
+--- a/src/implementations/cairo-dock-wayfire-integration.c
++++ b/src/implementations/cairo-dock-wayfire-integration.c
+@@ -479,6 +479,12 @@
+ 						actor->pDBusProps->cKDEObjectPath = (value && *value) ? g_strdup (value) : NULL;
+ 						break;
+ 				}
++				if (actor == gldi_windows_get_active () &&
++					((actor->pDBusProps->cKDEServiceName && actor->pDBusProps->cKDEObjectPath) ||
++					 (actor->pDBusProps->cGTKBusName && actor->pDBusProps->cGTKMenuBarPath)))
++				{
++					gldi_object_notify (&myWindowObjectMgr, NOTIFICATION_WINDOW_ACTIVATED, actor);
++				}
+ 			}
+ 			else cd_warning ("No 'value' member in reply to get-view-property request");
+ 		}

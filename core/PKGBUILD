@@ -1,0 +1,59 @@
+pkgname=cairo-dock
+pkgver=3.7.0
+pkgrel=2
+pkgdesc="Light eye-candy fully themable animated dock (with Wayfire appmenu notify fix)"
+arch=("x86_64")
+url="https://github.com/Cairo-Dock/${pkgname}-core"
+license=("GPL-3.0-or-later")
+depends=(
+	"gtk3"
+	"gdk-pixbuf2"
+	"glib2"
+	"cairo"
+	"pango"
+	"librsvg"
+	"dbus"
+	"dbus-glib"
+	"libxml2"
+	"libxrender"
+	"glu"
+	"curl"
+	"libarchive"
+	"libsecret"
+	"libevdev"
+	"libx11"
+	"libxtst"
+	"libxcomposite"
+	"libxrandr"
+	"libxinerama"
+	"wayland"
+	"json-c"
+	"gtk-layer-shell"
+)
+makedepends=("cmake" "extra-cmake-modules" "wayland-protocols")
+optdepends=("cairo-dock-plug-ins: Plugins for Cairo-Dock")
+source=(
+	"${pkgname}-${pkgver}.tar.gz::${url}/archive/${pkgver}.tar.gz"
+	"wayfire-appmenu-notify.patch"
+)
+sha256sums=("SKIP" "SKIP")
+
+prepare() {
+	cd "${pkgname}-core-${pkgver}"
+	patch -Np1 -i "${srcdir}/wayfire-appmenu-notify.patch"
+}
+
+build() {
+	cmake -B build \
+		-S "${pkgname}-core-${pkgver}" \
+		-D CMAKE_BUILD_TYPE=None \
+		-D CMAKE_INSTALL_PREFIX=/usr \
+		-D enable-desktop-manager=False \
+		-D enable-systemd-service=True
+
+	cmake --build build -j"$(nproc)"
+}
+
+package() {
+	DESTDIR="${pkgdir}" cmake --install build
+}

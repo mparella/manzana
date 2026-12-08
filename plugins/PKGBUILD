@@ -1,0 +1,75 @@
+pkgname=cairo-dock-plug-ins
+pkgver=3.7.0
+pkgrel=2
+pkgdesc="Plugins for Cairo-Dock (with Manzana horizontal Wayland Global-Menu bar)"
+arch=("x86_64")
+url="https://github.com/Cairo-Dock/${pkgname}"
+license=("GPL-3.0-or-later")
+depends=(
+	"cairo-dock>=3.7.0"
+	"gtk-layer-shell"
+	"python"
+	"python-dbus"
+	"python-gobject"
+	"ruby"
+	"cairo"
+	"pango"
+	"librsvg"
+	"dbus-glib"
+	"libxml2"
+	"glib2"
+	"gtk3"
+	"gdk-pixbuf2"
+	"alsa-lib"
+	"libetpan"
+	"gnome-menus"
+	"gvfs"
+	"libxklavier"
+	"libxrandr"
+	"libx11"
+	"libxxf86vm"
+	"upower"
+	"zeitgeist"
+	"libexif"
+	"vte3"
+	"lm_sensors"
+	"curl"
+	"wget"
+	"libdbusmenu-glib"
+	"libdbusmenu-gtk3"
+	"libayatana-indicator"
+	"ayatana-ido"
+	"libical"
+	"libpulse"
+	"fftw"
+	"json-c"
+)
+makedepends=("cmake" "extra-cmake-modules" "wayland-protocols" "git" "vala")
+replaces=("cairo-dock-plugins")
+source=(
+	"${pkgname}-${pkgver}.tar.gz::${url}/archive/${pkgver}.tar.gz"
+	"manzana-global-menubar.patch"
+	"status-notifier-hidpi-scale.patch"
+)
+sha256sums=("SKIP" "SKIP" "SKIP")
+
+prepare() {
+	cd "${pkgname}-${pkgver}"
+	patch -Np1 -i "${srcdir}/manzana-global-menubar.patch"
+	patch -Np1 -i "${srcdir}/status-notifier-hidpi-scale.patch"
+}
+
+build() {
+	cmake -B build \
+		-S "${pkgname}-${pkgver}" \
+		-D CMAKE_BUILD_TYPE=None \
+		-D CMAKE_INSTALL_PREFIX=/usr \
+		-D CMAKE_PREFIX_PATH=/usr \
+		-D WITH_VALA_SRC=yes
+
+	cmake --build build -j"$(nproc)"
+}
+
+package() {
+	DESTDIR="${pkgdir}" cmake --install build
+}

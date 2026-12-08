@@ -1,0 +1,865 @@
+--- a/Global-Menu/src/CMakeLists.txt
++++ b/Global-Menu/src/CMakeLists.txt
+@@ -27,17 +27,25 @@
+ ### uncomment the following line to allow extended OpenGL drawing.
+ #add_definitions (-DGL_GLEXT_PROTOTYPES="1")
+ 
++pkg_check_modules(GTKLAYERSHELL gtk-layer-shell-0)
++if (GTKLAYERSHELL_FOUND)
++	add_definitions(-DHAVE_GTK_LAYER_SHELL=1)
++endif()
++
+ include_directories (
++	${GTKLAYERSHELL_INCLUDE_DIRS}
+ 	${PACKAGE_INCLUDE_DIRS}
+ 	${DBUSMENU_INCLUDE_DIRS}
+ 	${DBUSMENU_GTK_INCLUDE_DIRS})
+ 
+ link_directories (
++	${GTKLAYERSHELL_LIBRARY_DIRS}
+ 	${PACKAGE_LIBRARY_DIRS}
+ 	${DBUSMENU_LIBRARY_DIRS}
+ 	${DBUSMENU_GTK_LIBRARY_DIRS})
+ 
+ target_link_libraries (${PACKAGE_GLOBAL_MENU}
++	${GTKLAYERSHELL_LIBRARIES}
+ 	${PACKAGE_LIBRARIES}
+ 	${DBUSMENU_LIBRARIES}
+ 	${DBUSMENU_GTK_LIBRARIES})
+--- a/Global-Menu/src/applet-struct.h
++++ b/Global-Menu/src/applet-struct.h
+@@ -76,6 +76,13 @@
+ 	gboolean bCanMinimize;
+ 	gboolean bCanMaximize;
+ 	GtkWidget *pMenu;
++	GtkWidget *pBarWindow;
++	GtkWidget *pBarBox;
++	GtkWidget *pBarAppLabel;
++	GtkWidget *pMenuBar;
++	guint iSidSyncMenuBar;
++	gchar *cDbusMenuService;
++	gchar *cDbusMenuPath;
+ 	GldiShortkey *pKeyBinding;
+ 	CairoDockImageBuffer defaultIcon;
+ 	CairoDockImageBuffer minimizeButton;
+--- a/Global-Menu/src/applet-app.c
++++ b/Global-Menu/src/applet-app.c
+@@ -32,6 +32,11 @@
+ #include "applet-struct.h"
+ #include "applet-draw.h"
+ #include "applet-app.h"
++#include <ctype.h>
++#ifdef HAVE_GTK_LAYER_SHELL
++#include <gtk-layer-shell/gtk-layer-shell.h>
++#include <libdbusmenu-gtk/client.h>
++#endif
+ 
+ #define CD_APP_MENU_REGISTRAR_ADDR "com.canonical.AppMenu.Registrar"
+ #define CD_APP_MENU_REGISTRAR_OBJ "/com/canonical/AppMenu/Registrar"
+@@ -262,6 +267,679 @@
+ 	DbusmenuGtkMenu *pMenu;
+ } CDSharedMemory;
+ 
++
++#ifdef HAVE_GTK_LAYER_SHELL
++typedef struct {
++	gboolean bEnabled;
++	gboolean bSystemMenu;
++	gboolean bNerdIcons;
++	gboolean bHideDockIcon;
++	gint iMarginLeft;
++	gint iMarginTop;
++	gint iFontSize;
++	gint iSysFontSize;
++	gchar *cTextColor;
++	gchar *cAppTitleColor;
++	gchar *cHoverBg;
++	gchar *cSysLabel;
++	gchar *cSysFontFamily;
++	gchar *cMenuFontFamily;
++} CDMenubarConfig;
++
++static CDMenubarConfig s_mbCfg = {0};
++static gboolean s_mbCfgLoaded = FALSE;
++
++static gchar *_get_menubar_config_path (void)
++{
++	return g_build_filename (g_get_user_config_dir (), "manzana.ini", NULL);
++}
++
++static void _write_default_menubar_config (const gchar *path)
++{
++	gchar *dir = g_path_get_dirname (path);
++	g_mkdir_with_parents (dir, 0755);
++	g_free (dir);
++
++	const gchar *def =
++		"[Bar]\n"
++		"enabled=true\n"
++		"margin_left=10\n"
++		"margin_top=4\n"
++		"font_size=13\n"
++		"text_color=#f0f0f0\n"
++		"app_title_color=#ffffff\n"
++		"hover_bg=rgba(255, 255, 255, 0.18)\n"
++		"nerd_icons=false\n"
++		"menu_font_family=sans-serif\n"
++		"\n"
++		"[SystemMenu]\n"
++		"enabled=true\n"
++		"label=\xe2\x98\xb0\n"
++		"font_family=sans-serif\n"
++		"font_size=15\n"
++		"\n"
++		"[SystemMenuItems]\n"
++		"# Order is preserved. Use value \"-\" for a separator.\n"
++		"About This Computer=sh -c 'x-terminal-emulator -e bash -lc \"uname -a; read -n 1 -s\" 2>/dev/null || ghostty -e bash -lc \"fastfetch; echo; read -n 1 -s\"'\n"
++		"Compositor Settings...=wcm\n"
++		"Applications...=fuzzel\n"
++		"sep1=-\n"
++		"Lock Screen=swaylock -f\n"
++		"Sleep=systemctl suspend\n"
++		"sep2=-\n"
++		"Log Out...=pkill -TERM -x wayfire\n"
++		"Restart...=systemctl reboot\n"
++		"Shut Down...=systemctl poweroff\n";
++
++	g_file_set_contents (path, def, -1, NULL);
++}
++
++static void _load_menubar_config (void)
++{
++	g_clear_pointer (&s_mbCfg.cTextColor, g_free);
++	g_clear_pointer (&s_mbCfg.cAppTitleColor, g_free);
++	g_clear_pointer (&s_mbCfg.cHoverBg, g_free);
++	g_clear_pointer (&s_mbCfg.cSysLabel, g_free);
++	g_clear_pointer (&s_mbCfg.cSysFontFamily, g_free);
++	g_clear_pointer (&s_mbCfg.cMenuFontFamily, g_free);
++
++	s_mbCfg.bEnabled = TRUE;
++	s_mbCfg.bSystemMenu = TRUE;
++	s_mbCfg.bNerdIcons = FALSE;
++	s_mbCfg.bHideDockIcon = TRUE;
++	s_mbCfg.iMarginLeft = 10;
++	s_mbCfg.iMarginTop = 4;
++	s_mbCfg.iFontSize = 13;
++	s_mbCfg.iSysFontSize = 15;
++	s_mbCfg.cTextColor = g_strdup ("#f0f0f0");
++	s_mbCfg.cAppTitleColor = g_strdup ("#ffffff");
++	s_mbCfg.cHoverBg = g_strdup ("rgba(255, 255, 255, 0.18)");
++	s_mbCfg.cSysLabel = g_strdup ("\xe2\x98\xb0");
++	s_mbCfg.cSysFontFamily = g_strdup ("sans-serif");
++	s_mbCfg.cMenuFontFamily = g_strdup ("sans-serif");
++
++	gchar *path = _get_menubar_config_path ();
++	if (!g_file_test (path, G_FILE_TEST_EXISTS))
++		_write_default_menubar_config (path);
++
++	GKeyFile *kf = g_key_file_new ();
++	if (g_key_file_load_from_file (kf, path, G_KEY_FILE_NONE, NULL))
++	{
++		GError *err = NULL;
++		gboolean bv;
++		gint iv;
++		gchar *sv;
++
++		bv = g_key_file_get_boolean (kf, "Bar", "enabled", &err);
++		if (!err) s_mbCfg.bEnabled = bv; else g_clear_error (&err);
++
++		iv = g_key_file_get_integer (kf, "Bar", "margin_left", &err);
++		if (!err) s_mbCfg.iMarginLeft = iv; else g_clear_error (&err);
++
++		iv = g_key_file_get_integer (kf, "Bar", "margin_top", &err);
++		if (!err) s_mbCfg.iMarginTop = iv; else g_clear_error (&err);
++
++		iv = g_key_file_get_integer (kf, "Bar", "font_size", &err);
++		if (!err && iv > 6) s_mbCfg.iFontSize = iv; else g_clear_error (&err);
++
++		bv = g_key_file_get_boolean (kf, "Bar", "nerd_icons", &err);
++		if (!err) s_mbCfg.bNerdIcons = bv; else g_clear_error (&err);
++
++		bv = g_key_file_get_boolean (kf, "Bar", "hide_dock_icon", &err);
++		if (!err) s_mbCfg.bHideDockIcon = bv; else g_clear_error (&err);
++
++		if ((sv = g_key_file_get_string (kf, "Bar", "text_color", NULL)) != NULL) { g_free (s_mbCfg.cTextColor); s_mbCfg.cTextColor = sv; }
++		if ((sv = g_key_file_get_string (kf, "Bar", "app_title_color", NULL)) != NULL) { g_free (s_mbCfg.cAppTitleColor); s_mbCfg.cAppTitleColor = sv; }
++		if ((sv = g_key_file_get_string (kf, "Bar", "hover_bg", NULL)) != NULL) { g_free (s_mbCfg.cHoverBg); s_mbCfg.cHoverBg = sv; }
++		if ((sv = g_key_file_get_string (kf, "Bar", "menu_font_family", NULL)) != NULL) { g_free (s_mbCfg.cMenuFontFamily); s_mbCfg.cMenuFontFamily = sv; }
++
++		bv = g_key_file_get_boolean (kf, "SystemMenu", "enabled", &err);
++		if (!err) s_mbCfg.bSystemMenu = bv; else g_clear_error (&err);
++
++		if ((sv = g_key_file_get_string (kf, "SystemMenu", "label", NULL)) != NULL) { g_free (s_mbCfg.cSysLabel); s_mbCfg.cSysLabel = sv; }
++		if ((sv = g_key_file_get_string (kf, "SystemMenu", "font_family", NULL)) != NULL) { g_free (s_mbCfg.cSysFontFamily); s_mbCfg.cSysFontFamily = sv; }
++
++		iv = g_key_file_get_integer (kf, "SystemMenu", "font_size", &err);
++		if (!err && iv > 6) s_mbCfg.iSysFontSize = iv; else g_clear_error (&err);
++	}
++	g_key_file_free (kf);
++	g_free (path);
++	s_mbCfgLoaded = TRUE;
++}
++
++static gchar *_format_app_title (GldiWindowActor *actor)
++{
++	if (!actor) return g_strdup ("");
++	const gchar *raw = (actor->cClass && *actor->cClass) ? actor->cClass : actor->cName;
++	if (!raw || !*raw) return g_strdup ("");
++	const gchar *last_dot = strrchr (raw, '.');
++	const gchar *name = (last_dot && *(last_dot + 1)) ? (last_dot + 1) : raw;
++	gchar *res = g_strdup (name);
++	if (res[0]) res[0] = (gchar) g_ascii_toupper (res[0]);
++	return res;
++}
++
++static gboolean _on_bar_draw (GtkWidget *widget, cairo_t *cr, G_GNUC_UNUSED gpointer user_data)
++{
++	cairo_save (cr);
++	cairo_set_operator (cr, CAIRO_OPERATOR_SOURCE);
++	cairo_set_source_rgba (cr, 0.0, 0.0, 0.0, 0.0);
++	cairo_paint (cr);
++	cairo_restore (cr);
++	return FALSE;
++}
++
++static void _ensure_menubar_window (void)
++{
++	if (!s_mbCfgLoaded) _load_menubar_config ();
++	if (!s_mbCfg.bEnabled) return;
++	if (myData.pBarWindow) return;
++	if (!gldi_container_is_wayland_backend () || !gtk_layer_is_supported ()) return;
++
++	GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
++	GdkScreen *screen = gtk_widget_get_screen (win);
++	GdkVisual *visual = gdk_screen_get_rgba_visual (screen);
++	if (visual) gtk_widget_set_visual (win, visual);
++	gtk_widget_set_app_paintable (win, TRUE);
++	g_signal_connect (win, "draw", G_CALLBACK (_on_bar_draw), NULL);
++
++	gtk_layer_init_for_window (GTK_WINDOW (win));
++	gtk_layer_set_namespace (GTK_WINDOW (win), "manzana");
++	gtk_layer_set_layer (GTK_WINDOW (win), GTK_LAYER_SHELL_LAYER_OVERLAY);
++	gtk_layer_set_anchor (GTK_WINDOW (win), GTK_LAYER_SHELL_EDGE_TOP, TRUE);
++	gtk_layer_set_anchor (GTK_WINDOW (win), GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
++	gtk_layer_set_margin (GTK_WINDOW (win), GTK_LAYER_SHELL_EDGE_LEFT, s_mbCfg.iMarginLeft);
++	gtk_layer_set_margin (GTK_WINDOW (win), GTK_LAYER_SHELL_EDGE_TOP, s_mbCfg.iMarginTop);
++	gtk_layer_set_exclusive_zone (GTK_WINDOW (win), -1);
++	gtk_layer_set_keyboard_mode (GTK_WINDOW (win), GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
++
++	GtkStyleContext *ctx = gtk_widget_get_style_context (win);
++	gtk_style_context_add_class (ctx, "manzana-menubar");
++
++	static gboolean s_css_loaded = FALSE;
++	if (!s_css_loaded)
++	{
++		s_css_loaded = TRUE;
++		gchar *css_data = g_strdup_printf (
++			"window.manzana-menubar, window.manzana-menubar > box, window.manzana-menubar > box > menubar {"
++			"  background-color: transparent; background-image: none; border: none; box-shadow: none;"
++			"}"
++			"window.manzana-menubar > box > menubar > menuitem {"
++			"  padding: 2px 8px; font-size: %dpx; border-radius: 4px;"
++			"}"
++			"window.manzana-menubar > box > menubar > menuitem > label {"
++			"  color: %s;"
++			"}"
++			"window.manzana-menubar > box > menubar > menuitem.cd-sys-menuitem > label {"
++			"  font-family: '%s', sans-serif; font-size: %dpx; color: %s; padding: 0 4px 0 2px;"
++			"}"
++			"window.manzana-menubar > box > menubar > menuitem.cd-app-menuitem > label {"
++			"  font-weight: 700; color: %s; padding-right: 4px;"
++			"}"
++			"window.manzana-menubar > box > menubar > menuitem:hover {"
++			"  background-color: %s;"
++			"}"
++			"window.manzana-menubar > box > menubar > menuitem:hover > label {"
++			"  color: %s;"
++			"}"
++			"window.manzana-menubar menu menuitem {"
++			"  color: @theme_fg_color; font-family: '%s', sans-serif;"
++			"}"
++			"window.manzana-menubar menu menuitem:disabled {"
++			"  color: @insensitive_fg_color;"
++			"}",
++			s_mbCfg.iFontSize, s_mbCfg.cTextColor,
++			s_mbCfg.cSysFontFamily, s_mbCfg.iSysFontSize, s_mbCfg.cAppTitleColor,
++			s_mbCfg.cAppTitleColor, s_mbCfg.cHoverBg, s_mbCfg.cAppTitleColor,
++			s_mbCfg.cMenuFontFamily);
++		GtkCssProvider *css = gtk_css_provider_new ();
++		gtk_css_provider_load_from_data (css, css_data, -1, NULL);
++		gtk_style_context_add_provider_for_screen (screen, GTK_STYLE_PROVIDER (css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
++		g_object_unref (css);
++		g_free (css_data);
++	}
++
++	myData.pBarBox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 2);
++	myData.pBarAppLabel = NULL;
++	gtk_container_add (GTK_CONTAINER (win), myData.pBarBox);
++	myData.pBarWindow = win;
++	if (s_mbCfg.bHideDockIcon && myIcon && myDock)
++	{
++		gldi_icon_detach (myIcon);
++		cairo_dock_redraw_container (myContainer);
++	}
++}
++
++static void _on_win_minimize (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow) gldi_window_minimize (myData.pCurrentWindow);
++}
++
++static void _on_win_maximize (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow)
++		gldi_window_maximize (myData.pCurrentWindow, !myData.pCurrentWindow->bIsMaximized);
++}
++
++static void _on_win_fullscreen (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow)
++		gldi_window_set_fullscreen (myData.pCurrentWindow, !myData.pCurrentWindow->bIsFullScreen);
++}
++
++static void _on_win_above_on (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow) gldi_window_set_above (myData.pCurrentWindow, TRUE);
++}
++
++static void _on_win_above_off (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow) gldi_window_set_above (myData.pCurrentWindow, FALSE);
++}
++
++static void _on_win_close (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow) gldi_window_close (myData.pCurrentWindow);
++}
++
++static void _on_win_kill (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (myData.pCurrentWindow) gldi_window_kill (myData.pCurrentWindow);
++}
++
++static void _populate_app_control_menu (GtkWidget *menu, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	GList *children = gtk_container_get_children (GTK_CONTAINER (menu));
++	for (GList *l = children; l != NULL; l = l->next)
++		gtk_widget_destroy (GTK_WIDGET (l->data));
++	g_list_free (children);
++
++	GldiWindowActor *actor = myData.pCurrentWindow;
++	if (!actor) return;
++
++	gboolean ni = s_mbCfg.bNerdIcons;
++	GtkWidget *mi_min = gtk_menu_item_new_with_label (ni ? "\xf3\xb0\x96\xb0  Minimize" : "Minimize");
++	g_signal_connect (mi_min, "activate", G_CALLBACK (_on_win_minimize), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_min);
++
++	const gchar *max_lbl = actor->bIsMaximized
++		? (ni ? "\xf3\xb0\x96\xaf  Unmaximize" : "Unmaximize")
++		: (ni ? "\xf3\xb0\x96\xaf  Maximize" : "Maximize");
++	GtkWidget *mi_max = gtk_menu_item_new_with_label (max_lbl);
++	g_signal_connect (mi_max, "activate", G_CALLBACK (_on_win_maximize), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_max);
++
++	const gchar *fs_lbl = actor->bIsFullScreen
++		? (ni ? "\xf3\xb0\x8a\x94  Exit Fullscreen" : "Exit Fullscreen")
++		: (ni ? "\xf3\xb0\x8a\x93  Fullscreen" : "Fullscreen");
++	GtkWidget *mi_fs = gtk_menu_item_new_with_label (fs_lbl);
++	g_signal_connect (mi_fs, "activate", G_CALLBACK (_on_win_fullscreen), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_fs);
++
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
++
++	GtkWidget *mi_above = gtk_menu_item_new_with_label (ni ? "\xf3\xb0\x90\x83  Keep Above Others" : "Keep Above Others");
++	g_signal_connect (mi_above, "activate", G_CALLBACK (_on_win_above_on), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_above);
++
++	GtkWidget *mi_normal = gtk_menu_item_new_with_label (ni ? "\xf3\xb0\x90\x84  Normal Layer" : "Normal Layer");
++	g_signal_connect (mi_normal, "activate", G_CALLBACK (_on_win_above_off), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_normal);
++
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
++
++	gchar *title = _format_app_title (actor);
++	gchar *close_lbl = g_strdup_printf (ni ? "\xf3\xb0\x85\x96  Close %s" : "Close %s", title);
++	g_free (title);
++	GtkWidget *mi_close = gtk_menu_item_new_with_label (close_lbl);
++	g_free (close_lbl);
++	g_signal_connect (mi_close, "activate", G_CALLBACK (_on_win_close), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_close);
++
++	GtkWidget *mi_kill = gtk_menu_item_new_with_label (ni ? "\xf3\xb0\x9a\x8c  Force Quit" : "Force Quit");
++	g_signal_connect (mi_kill, "activate", G_CALLBACK (_on_win_kill), myApplet);
++	gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi_kill);
++
++	gtk_widget_show_all (menu);
++}
++
++static void _on_sys_cmd (GtkMenuItem *item, G_GNUC_UNUSED gpointer user_data)
++{
++	const gchar *cmd = (const gchar *) g_object_get_data (G_OBJECT (item), "cd-sys-cmd");
++	if (cmd && *cmd) g_spawn_command_line_async (cmd, NULL);
++}
++
++static void _populate_system_menu (GtkWidget *menu, G_GNUC_UNUSED gpointer user_data)
++{
++	GList *children = gtk_container_get_children (GTK_CONTAINER (menu));
++	for (GList *l = children; l != NULL; l = l->next)
++		gtk_widget_destroy (GTK_WIDGET (l->data));
++	g_list_free (children);
++
++	/* Hot-reload [SystemMenuItems] on every open so config edits apply immediately */
++	_load_menubar_config ();
++	gchar *path = _get_menubar_config_path ();
++	GKeyFile *kf = g_key_file_new ();
++	if (g_key_file_load_from_file (kf, path, G_KEY_FILE_NONE, NULL))
++	{
++		gsize n = 0;
++		gchar **keys = g_key_file_get_keys (kf, "SystemMenuItems", &n, NULL);
++		if (keys)
++		{
++			for (gsize i = 0; i < n; i++)
++			{
++				gchar *val = g_key_file_get_string (kf, "SystemMenuItems", keys[i], NULL);
++				if (!val) continue;
++				if (strcmp (val, "-") == 0)
++				{
++					gtk_menu_shell_append (GTK_MENU_SHELL (menu), gtk_separator_menu_item_new ());
++					g_free (val);
++				}
++				else
++				{
++					GtkWidget *mi = gtk_menu_item_new_with_label (keys[i]);
++					g_object_set_data_full (G_OBJECT (mi), "cd-sys-cmd", val, g_free);
++					g_signal_connect (mi, "activate", G_CALLBACK (_on_sys_cmd), NULL);
++					gtk_menu_shell_append (GTK_MENU_SHELL (menu), mi);
++				}
++			}
++			g_strfreev (keys);
++		}
++	}
++	g_key_file_free (kf);
++	g_free (path);
++	gtk_widget_show_all (menu);
++}
++
++static GtkWidget *_create_system_menuitem (void)
++{
++	if (!s_mbCfgLoaded) _load_menubar_config ();
++	if (!s_mbCfg.bSystemMenu) return NULL;
++	GtkWidget *item = gtk_menu_item_new_with_label (s_mbCfg.cSysLabel ? s_mbCfg.cSysLabel : "\xe2\x98\xb0");
++	gtk_style_context_add_class (gtk_widget_get_style_context (item), "cd-sys-menuitem");
++	g_object_set_data (G_OBJECT (item), "cd-builtin-item", GINT_TO_POINTER (1));
++
++	GtkWidget *sub = gtk_menu_new ();
++	g_signal_connect (sub, "show", G_CALLBACK (_populate_system_menu), NULL);
++	gtk_menu_item_set_submenu (GTK_MENU_ITEM (item), sub);
++	gtk_widget_show (item);
++	return item;
++}
++
++static GtkWidget *_create_app_title_menuitem (GldiWindowActor *actor, GldiModuleInstance *myApplet)
++{
++	gchar *title = _format_app_title (actor);
++	GtkWidget *item = gtk_menu_item_new_with_label (title && *title ? title : "Desktop");
++	g_free (title);
++	gtk_style_context_add_class (gtk_widget_get_style_context (item), "cd-app-menuitem");
++	g_object_set_data (G_OBJECT (item), "cd-builtin-item", GINT_TO_POINTER (1));
++
++	GtkWidget *sub = gtk_menu_new ();
++	g_signal_connect (sub, "show", G_CALLBACK (_populate_app_control_menu), myApplet);
++	gtk_menu_item_set_submenu (GTK_MENU_ITEM (item), sub);
++	gtk_widget_show (item);
++	return item;
++}
++
++static void _append_builtin_items (GtkWidget *menubar, GldiWindowActor *actor, GldiModuleInstance *myApplet, gboolean prepend)
++{
++	if (prepend)
++	{
++		if (actor)
++			gtk_menu_shell_prepend (GTK_MENU_SHELL (menubar), _create_app_title_menuitem (actor, myApplet));
++		GtkWidget *sys = _create_system_menuitem ();
++		if (sys)
++			gtk_menu_shell_prepend (GTK_MENU_SHELL (menubar), sys);
++	}
++	else
++	{
++		GtkWidget *sys = _create_system_menuitem ();
++		if (sys)
++			gtk_menu_shell_append (GTK_MENU_SHELL (menubar), sys);
++		if (actor)
++			gtk_menu_shell_append (GTK_MENU_SHELL (menubar), _create_app_title_menuitem (actor, myApplet));
++	}
++}
++
++static void _show_app_only_menubar (GldiWindowActor *actor, GldiModuleInstance *myApplet)
++{
++	_ensure_menubar_window ();
++	if (!myData.pBarWindow) return;
++	if (myData.pMenuBar)
++	{
++		gtk_widget_destroy (myData.pMenuBar);
++		myData.pMenuBar = NULL;
++	}
++	myData.pMenuBar = gtk_menu_bar_new ();
++	_append_builtin_items (myData.pMenuBar, actor, myApplet, FALSE);
++	gtk_box_pack_start (GTK_BOX (myData.pBarBox), myData.pMenuBar, FALSE, FALSE, 0);
++	gtk_widget_show_all (myData.pBarWindow);
++}
++
++static void _clear_menubar (void)
++{
++	if (myData.iSidSyncMenuBar != 0)
++	{
++		g_source_remove (myData.iSidSyncMenuBar);
++		myData.iSidSyncMenuBar = 0;
++	}
++	if (myData.pMenuBar)
++	{
++		gtk_widget_destroy (myData.pMenuBar);
++		myData.pMenuBar = NULL;
++	}
++	g_clear_pointer (&myData.cDbusMenuService, g_free);
++	g_clear_pointer (&myData.cDbusMenuPath, g_free);
++	if (myData.pBarWindow)
++		gtk_widget_hide (myData.pBarWindow);
++}
++
++static void _on_gtk_appmenu_leaf_activate (GtkMenuItem *item, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	(void) myApplet;
++	if (!myData.cDbusMenuService || !myData.cDbusMenuPath) return;
++	gint id = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (item), "cd-dbusmenu-id"));
++	if (id <= 0) return;
++	GDBusConnection *bus = cairo_dock_dbus_get_session_bus ();
++	if (!bus) return;
++	g_dbus_connection_call (bus,
++		myData.cDbusMenuService,
++		myData.cDbusMenuPath,
++		"com.canonical.dbusmenu",
++		"Event",
++		g_variant_new ("(isvu)", id, "clicked", g_variant_new_int32 (0), (guint32) 0),
++		NULL,
++		G_DBUS_CALL_FLAGS_NONE,
++		-1, NULL, NULL, NULL);
++}
++
++static void _hook_gtk_appmenu_submenu (DbusmenuGtkClient *client, DbusmenuMenuitem *parent_mi, GldiModuleInstance *myApplet)
++{
++	if (!client || !parent_mi) return;
++	GList *children = dbusmenu_menuitem_get_children (parent_mi);
++	for (GList *l = children; l != NULL; l = l->next)
++	{
++		DbusmenuMenuitem *child_mi = DBUSMENU_MENUITEM (l->data);
++		GtkMenuItem *gtk_item = dbusmenu_gtkclient_menuitem_get (client, child_mi);
++		if (gtk_item)
++		{
++			GtkMenu *sub = dbusmenu_gtkclient_menuitem_get_submenu (client, child_mi);
++			if (sub)
++			{
++				_hook_gtk_appmenu_submenu (client, child_mi, myApplet);
++			}
++			else if (!g_object_get_data (G_OBJECT (gtk_item), "cd-dbusmenu-hooked"))
++			{
++				g_object_set_data (G_OBJECT (gtk_item), "cd-dbusmenu-hooked", GINT_TO_POINTER (1));
++				g_object_set_data (G_OBJECT (gtk_item), "cd-dbusmenu-id", GINT_TO_POINTER (dbusmenu_menuitem_get_id (child_mi)));
++				g_signal_connect (gtk_item, "activate", G_CALLBACK (_on_gtk_appmenu_leaf_activate), myApplet);
++			}
++		}
++	}
++}
++
++static void _on_gtk_appmenu_sub_show (G_GNUC_UNUSED GtkWidget *sub, gpointer user_data)
++{
++	GldiModuleInstance *myApplet = (GldiModuleInstance *) user_data;
++	if (!myData.pMenu) return;
++	DbusmenuGtkClient *client = dbusmenu_gtkmenu_get_client (DBUSMENU_GTKMENU (myData.pMenu));
++	DbusmenuMenuitem *mi = (DbusmenuMenuitem *) g_object_get_data (G_OBJECT (sub), "cd-dbusmenu-parent-mi");
++	if (client && mi)
++		_hook_gtk_appmenu_submenu (client, mi, myApplet);
++}
++
++static void _on_bar_item_select (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	DbusmenuMenuitem *mi = (DbusmenuMenuitem *) user_data;
++	if (mi) dbusmenu_menuitem_send_about_to_show (mi, NULL, NULL);
++}
++
++static void _on_bar_item_activate (G_GNUC_UNUSED GtkMenuItem *item, gpointer user_data)
++{
++	DbusmenuMenuitem *mi = (DbusmenuMenuitem *) user_data;
++	if (mi) dbusmenu_menuitem_handle_event (mi, "clicked", NULL, 0);
++}
++
++static gboolean _sync_dbusmenu_to_menubar_idle (GldiModuleInstance *myApplet)
++{
++	CD_APPLET_ENTER;
++	myData.iSidSyncMenuBar = 0;
++	if (myData.pMenu && myData.pMenuBar && myData.pBarWindow)
++	{
++		DbusmenuGtkClient *client = dbusmenu_gtkmenu_get_client (DBUSMENU_GTKMENU (myData.pMenu));
++		DbusmenuMenuitem *root = client ? dbusmenu_client_get_root (DBUSMENU_CLIENT (client)) : NULL;
++		if (root)
++		{
++			GList *children = dbusmenu_menuitem_get_children (root);
++			GList *old_items = gtk_container_get_children (GTK_CONTAINER (myData.pMenuBar));
++
++			/* Skip leading builtin items when comparing DBusMenu top-level items */
++			gboolean same = TRUE;
++			GList *ol = old_items;
++			while (ol && g_object_get_data (G_OBJECT (ol->data), "cd-builtin-item"))
++				ol = ol->next;
++			gboolean had_dbus_items = (ol != NULL);
++
++			for (GList *l = children; l != NULL; l = l->next)
++			{
++				DbusmenuMenuitem *mi = DBUSMENU_MENUITEM (l->data);
++				if (!dbusmenu_menuitem_property_get_bool (mi, DBUSMENU_MENUITEM_PROP_VISIBLE))
++					continue;
++				const gchar *type = dbusmenu_menuitem_property_get (mi, DBUSMENU_MENUITEM_PROP_TYPE);
++				if (type && strcmp (type, "separator") == 0)
++					continue;
++				const gchar *label = dbusmenu_menuitem_property_get (mi, DBUSMENU_MENUITEM_PROP_LABEL);
++				if (!label || !*label)
++					continue;
++				if (!ol || g_object_get_data (G_OBJECT (ol->data), "cd-dbusmenu-mi") != mi)
++				{
++					same = FALSE;
++					break;
++				}
++				ol = ol->next;
++			}
++			if (same && ol != NULL) same = FALSE;
++			if (same && had_dbus_items)
++			{
++				g_list_free (old_items);
++				CD_APPLET_LEAVE (FALSE);
++			}
++
++			for (GList *l = old_items; l != NULL; l = l->next)
++			{
++				GtkMenuItem *oi = GTK_MENU_ITEM (l->data);
++				if (!g_object_get_data (G_OBJECT (oi), "cd-builtin-item"))
++				{
++					GtkWidget *osub = gtk_menu_item_get_submenu (oi);
++					if (osub)
++					{
++						g_object_ref (osub);
++						gtk_menu_item_set_submenu (oi, NULL);
++					}
++				}
++				gtk_widget_destroy (GTK_WIDGET (oi));
++			}
++			g_list_free (old_items);
++
++			_append_builtin_items (myData.pMenuBar, myData.pCurrentWindow, myApplet, FALSE);
++			int count = 0;
++			for (GList *l = children; l != NULL; l = l->next)
++			{
++				DbusmenuMenuitem *mi = DBUSMENU_MENUITEM (l->data);
++				if (!dbusmenu_menuitem_property_get_bool (mi, DBUSMENU_MENUITEM_PROP_VISIBLE))
++					continue;
++				const gchar *type = dbusmenu_menuitem_property_get (mi, DBUSMENU_MENUITEM_PROP_TYPE);
++				if (type && strcmp (type, "separator") == 0)
++					continue;
++				const gchar *label = dbusmenu_menuitem_property_get (mi, DBUSMENU_MENUITEM_PROP_LABEL);
++				if (!label || !*label)
++					continue;
++
++				GtkWidget *bar_item = gtk_menu_item_new_with_mnemonic (label);
++				g_object_set_data (G_OBJECT (bar_item), "cd-dbusmenu-mi", mi);
++				GtkMenu *sub = dbusmenu_gtkclient_menuitem_get_submenu (client, mi);
++				if (sub)
++				{
++					GtkMenuItem *orig = dbusmenu_gtkclient_menuitem_get (client, mi);
++					g_object_ref (sub);
++					if (orig && gtk_menu_item_get_submenu (orig) == GTK_WIDGET (sub))
++						gtk_menu_item_set_submenu (orig, NULL);
++					gtk_menu_item_set_submenu (GTK_MENU_ITEM (bar_item), GTK_WIDGET (sub));
++					g_object_unref (sub);
++					g_signal_connect (bar_item, "select", G_CALLBACK (_on_bar_item_select), mi);
++					dbusmenu_menuitem_send_about_to_show (mi, NULL, NULL);
++					if (myData.cDbusMenuPath && strstr (myData.cDbusMenuPath, "/menus/dbusmenu/") != NULL)
++					{
++						g_object_set_data (G_OBJECT (sub), "cd-dbusmenu-parent-mi", mi);
++						g_signal_connect (sub, "show", G_CALLBACK (_on_gtk_appmenu_sub_show), myApplet);
++						_hook_gtk_appmenu_submenu (client, mi, myApplet);
++					}
++				}
++				else
++				{
++					g_signal_connect (bar_item, "activate", G_CALLBACK (_on_bar_item_activate), mi);
++				}
++				gtk_menu_shell_append (GTK_MENU_SHELL (myData.pMenuBar), bar_item);
++				gtk_widget_show (bar_item);
++				count++;
++			}
++
++			(void) count;
++			gtk_widget_show_all (myData.pBarWindow);
++		}
++	}
++	CD_APPLET_LEAVE (FALSE);
++}
++
++static void _on_dbusmenu_child_added (G_GNUC_UNUSED GtkContainer *container, G_GNUC_UNUSED GtkWidget *widget, GldiModuleInstance *myApplet)
++{
++	if (myData.iSidSyncMenuBar == 0)
++		myData.iSidSyncMenuBar = g_idle_add ((GSourceFunc)_sync_dbusmenu_to_menubar_idle, myApplet);
++}
++
++static void _on_dbusmenu_layout_updated (G_GNUC_UNUSED gpointer client, G_GNUC_UNUSED gpointer a, G_GNUC_UNUSED gpointer b, GldiModuleInstance *myApplet)
++{
++	if (myData.iSidSyncMenuBar == 0)
++		myData.iSidSyncMenuBar = g_idle_add ((GSourceFunc)_sync_dbusmenu_to_menubar_idle, myApplet);
++}
++#endif
++
+ static void _on_menu_destroyed (GldiModuleInstance *myApplet, GObject *old_menu_pointer)
+ {
+ 	if (old_menu_pointer == (GObject*)myData.pMenu)
+@@ -361,6 +1039,30 @@
+ 				(GWeakNotify)_on_menu_destroyed,
+ 				myApplet);
+ 			gldi_menu_init (myData.pMenu, myIcon);
++#ifdef HAVE_GTK_LAYER_SHELL
++			_ensure_menubar_window ();
++			if (myData.pBarWindow)
++			{
++				g_free (myData.cDbusMenuService);
++				g_free (myData.cDbusMenuPath);
++				myData.cDbusMenuService = g_strdup (cService);
++				myData.cDbusMenuPath = g_strdup (cMenuObject);
++				myData.pMenuBar = gtk_menu_bar_new ();
++				gtk_menu_shell_append (GTK_MENU_SHELL (myData.pMenuBar), _create_system_menuitem ());
++			gtk_menu_shell_append (GTK_MENU_SHELL (myData.pMenuBar), _create_app_title_menuitem (myData.pCurrentWindow, myApplet));
++				gtk_box_pack_start (GTK_BOX (myData.pBarBox), myData.pMenuBar, FALSE, FALSE, 0);
++				gtk_widget_show_all (myData.pBarWindow);
++				g_signal_connect (myData.pMenu, "add", G_CALLBACK (_on_dbusmenu_child_added), myApplet);
++				DbusmenuGtkClient *client = dbusmenu_gtkmenu_get_client (DBUSMENU_GTKMENU (myData.pMenu));
++				if (client)
++				{
++					g_signal_connect (client, "layout-updated", G_CALLBACK (_on_dbusmenu_layout_updated), myApplet);
++					g_signal_connect (client, "root-changed", G_CALLBACK (_on_dbusmenu_layout_updated), myApplet);
++				}
++				if (myData.iSidSyncMenuBar == 0)
++					myData.iSidSyncMenuBar = g_timeout_add (200, (GSourceFunc)_sync_dbusmenu_to_menubar_idle, myApplet);
++			}
++#endif
+ 		}
+ 	}
+ }
+@@ -375,6 +1077,14 @@
+ 		return;
+ 	}
+ 	GtkWidget *pMenu = gtk_menu_new_from_model (G_MENU_MODEL (model));
++#ifdef HAVE_GTK_LAYER_SHELL
++	_ensure_menubar_window ();
++	if (myData.pBarWindow)
++	{
++		myData.pMenuBar = gtk_menu_bar_new_from_model (G_MENU_MODEL (model));
++		gtk_box_pack_start (GTK_BOX (myData.pBarBox), myData.pMenuBar, FALSE, FALSE, 0);
++	}
++#endif
+ 	g_object_unref (model);
+ 	gldi_menu_init (pMenu, myIcon);
+ 	
+@@ -384,6 +1094,7 @@
+ 		if (grp)
+ 		{
+ 			gtk_widget_insert_action_group (pMenu, "win", G_ACTION_GROUP (grp));
++			if (myData.pMenuBar) gtk_widget_insert_action_group (myData.pMenuBar, "win", G_ACTION_GROUP (grp));
+ 			g_object_unref (grp);
+ 		}
+ 		else cd_warning ("Error retrieving window action group: %s, %s", name, window_path);
+@@ -395,6 +1106,7 @@
+ 		if (grp)
+ 		{
+ 			gtk_widget_insert_action_group (pMenu, "app", G_ACTION_GROUP (grp));
++			if (myData.pMenuBar) gtk_widget_insert_action_group (myData.pMenuBar, "app", G_ACTION_GROUP (grp));
+ 			g_object_unref (grp);
+ 		}
+ 		else cd_warning ("Error retrieving app action group: %s, %s", name, app_path);
+@@ -405,16 +1117,27 @@
+ 	if (grp)
+ 	{
+ 		gtk_widget_insert_action_group (pMenu, "unity", G_ACTION_GROUP (grp));
++		if (myData.pMenuBar) gtk_widget_insert_action_group (myData.pMenuBar, "unity", G_ACTION_GROUP (grp));
+ 		g_object_unref (grp);
+ 	}
+ 	else cd_warning ("Error retrieving app action group: %s, %s", name, menubar_path);
+ 	
+ 	myData.pMenu = pMenu;
++#ifdef HAVE_GTK_LAYER_SHELL
++	if (myData.pBarWindow && myData.pMenuBar)
++	{
++		_append_builtin_items (myData.pMenuBar, myData.pCurrentWindow, myApplet, TRUE);
++		gtk_widget_show_all (myData.pBarWindow);
++	}
++#endif
+ }
+ 	
+ static void _get_application_menu (GldiWindowActor *actor)
+ {
+ 	// destroy the current menu
++#ifdef HAVE_GTK_LAYER_SHELL
++	_clear_menubar ();
++#endif
+ 	if (myData.pMenu != NULL)
+ 	{
+ 		gtk_widget_destroy (myData.pMenu);
+@@ -457,6 +1180,10 @@
+ 				_on_got_menu,
+ 				myApplet);
+ 		}
++#ifdef HAVE_GTK_LAYER_SHELL
++		if (!myData.pMenuBar)
++			_show_app_only_menubar (actor, myApplet);
++#endif
+ 	}
+ }
+ 
+@@ -525,6 +1252,16 @@
+ 		g_source_remove (myData.iSidInitIdle);
+ 	if (myData.iSidInitIdle2 != 0)
+ 		g_source_remove (myData.iSidInitIdle2);
++#ifdef HAVE_GTK_LAYER_SHELL
++	_clear_menubar ();
++	if (myData.pBarWindow)
++	{
++		gtk_widget_destroy (myData.pBarWindow);
++		myData.pBarWindow = NULL;
++		myData.pBarBox = NULL;
++		myData.pBarAppLabel = NULL;
++	}
++#endif
+ 	gldi_icon_unset_appli (myIcon);
+ }
+ 
+@@ -533,7 +1270,7 @@
+ {
+ 	cd_debug ("%s (%p): %s", __func__, actor, actor ? actor->cName : "");
+ 	if (!actor && gldi_container_is_wayland_backend()) return; // KWin sets the active window to none when clicking on the dock
+-	if (actor != myData.pCurrentWindow)
++	if (actor != myData.pCurrentWindow || (actor != NULL && myConfig.bDisplayMenu && myData.pMenu == NULL))
+ 	{
+ 		myData.pPreviousWindow = myData.pCurrentWindow;
+ 		myData.pCurrentWindow = actor;
