@@ -13,3 +13,44 @@
  			}
  			else cd_warning ("No 'value' member in reply to get-view-property request");
  		}
+@@ -573,6 +579,20 @@
+ 	return GLDI_NOTIFICATION_LET_PASS;
+ }
+ 
++static gboolean _wf_on_window_activated (G_GNUC_UNUSED gpointer data, GldiWindowActor *actor)
++{
++	if (!s_bHaveMenuProps || !actor || !GLDI_OBJECT_IS_WAYLAND_WINDOW (actor))
++		return GLDI_NOTIFICATION_LET_PASS;
++	GldiWaylandWindowActor *wactor = (GldiWaylandWindowActor*)actor;
++	wf_view_data *pData = (wf_view_data*)wactor->pExtraData;
++	if (pData && pData->id && (!actor->pDBusProps ||
++		(!actor->pDBusProps->cKDEServiceName && !actor->pDBusProps->cGTKBusName)))
++	{
++		_check_menu_props (pData->id);
++	}
++	return GLDI_NOTIFICATION_LET_PASS;
++}
++
+ static gboolean _wf_on_window_destroyed (G_GNUC_UNUSED gpointer data, GldiWindowActor *actor)
+ {
+ 	if (!(s_bCanAbove || s_bCanSticky || s_bHaveMenuProps)) return GLDI_NOTIFICATION_LET_PASS;
+@@ -647,6 +667,10 @@
+ 		(GldiNotificationFunc) _wf_on_window_destroyed,
+ 		GLDI_RUN_FIRST, NULL);
+ 	gldi_object_register_notification (&myWindowObjectMgr,
++		NOTIFICATION_WINDOW_ACTIVATED,
++		(GldiNotificationFunc) _wf_on_window_activated,
++		GLDI_RUN_FIRST, NULL);
++	gldi_object_register_notification (&myWindowObjectMgr,
+ 		NOTIFICATION_WINDOW_CLASS_CHANGED,
+ 		(GldiNotificationFunc) _wf_on_window_class_changed,
+ 		GLDI_RUN_FIRST, NULL);
+@@ -957,6 +981,8 @@
+ 			(GldiNotificationFunc) _wf_on_window_destroyed, NULL);
+ 		gldi_object_remove_notification (&myWindowObjectMgr, NOTIFICATION_WINDOW_CLASS_CHANGED,
+ 			(GldiNotificationFunc) _wf_on_window_class_changed, NULL);
++		gldi_object_remove_notification (&myWindowObjectMgr, NOTIFICATION_WINDOW_ACTIVATED,
++			(GldiNotificationFunc) _wf_on_window_activated, NULL);
+ 	}
+ 	
+ 	s_bWatchRegistered = FALSE;
