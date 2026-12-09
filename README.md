@@ -1,5 +1,7 @@
 # Manzana
 
+![Manzana Global Menu Bar on Wayfire](docs/screenshot.png)
+
 A macOS-style horizontal **Global Menu Bar** for **Wayland / Wayfire 0.11**, built as two lightweight patches for **Cairo-Dock 3.7.0** (`cairo-dock-core` + `cairo-dock-plug-ins`).
 
 Works end-to-end on native Wayland (no XWayland required) with **both**:
