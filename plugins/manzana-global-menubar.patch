@@ -29,7 +29,7 @@ diff -ruN a/Global-Menu/src/CMakeLists.txt b/Global-Menu/src/CMakeLists.txt
  	${DBUSMENU_GTK_LIBRARIES})
 diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 --- a/Global-Menu/src/applet-app.c	2026-12-06 07:40:19.000000000 -0500
-+++ b/Global-Menu/src/applet-app.c	2026-12-08 22:24:47.807887589 -0500
++++ b/Global-Menu/src/applet-app.c	2026-12-08 22:28:49.805888925 -0500
 @@ -32,6 +32,11 @@
  #include "applet-struct.h"
  #include "applet-draw.h"
@@ -42,7 +42,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  
  #define CD_APP_MENU_REGISTRAR_ADDR "com.canonical.AppMenu.Registrar"
  #define CD_APP_MENU_REGISTRAR_OBJ "/com/canonical/AppMenu/Registrar"
-@@ -262,6 +267,719 @@
+@@ -262,6 +267,723 @@
  	DbusmenuGtkMenu *pMenu;
  } CDSharedMemory;
  
@@ -53,6 +53,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 +	gboolean bSystemMenu;
 +	gboolean bNerdIcons;
 +	gboolean bHideDockIcon;
++	gboolean bMenuStyleCairo;
 +	gint iMarginLeft;
 +	gint iMarginTop;
 +	gint iFontSize;
@@ -126,6 +127,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 +	s_mbCfg.bSystemMenu = TRUE;
 +	s_mbCfg.bNerdIcons = FALSE;
 +	s_mbCfg.bHideDockIcon = TRUE;
++	s_mbCfg.bMenuStyleCairo = TRUE;
 +	s_mbCfg.iMarginLeft = 10;
 +	s_mbCfg.iMarginTop = 4;
 +	s_mbCfg.iFontSize = 13;
@@ -171,6 +173,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 +		if ((sv = g_key_file_get_string (kf, "Bar", "app_title_color", NULL)) != NULL) { g_free (s_mbCfg.cAppTitleColor); s_mbCfg.cAppTitleColor = sv; }
 +		if ((sv = g_key_file_get_string (kf, "Bar", "hover_bg", NULL)) != NULL) { g_free (s_mbCfg.cHoverBg); s_mbCfg.cHoverBg = sv; }
 +		if ((sv = g_key_file_get_string (kf, "Bar", "menu_font_family", NULL)) != NULL) { g_free (s_mbCfg.cMenuFontFamily); s_mbCfg.cMenuFontFamily = sv; }
++		if ((sv = g_key_file_get_string (kf, "Bar", "menu_style", NULL)) != NULL) { s_mbCfg.bMenuStyleCairo = (g_ascii_strcasecmp (sv, "gtk") != 0); g_free (sv); }
 +
 +		bv = g_key_file_get_boolean (kf, "SystemMenu", "enabled", &err);
 +		if (!err) s_mbCfg.bSystemMenu = bv; else g_clear_error (&err);
@@ -447,6 +450,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 +
 +static void _style_gldi_menu_recursive (GtkWidget *pMenu)
 +{
++	if (!s_mbCfg.bMenuStyleCairo) return;
 +	if (!pMenu || !GTK_IS_MENU (pMenu)) return;
 +	if (g_object_get_data (G_OBJECT (pMenu), "gldi-params") == NULL)
 +		gldi_menu_init (pMenu, NULL);
@@ -762,7 +766,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  static void _on_menu_destroyed (GldiModuleInstance *myApplet, GObject *old_menu_pointer)
  {
  	if (old_menu_pointer == (GObject*)myData.pMenu)
-@@ -361,6 +1079,30 @@
+@@ -361,6 +1083,30 @@
  				(GWeakNotify)_on_menu_destroyed,
  				myApplet);
  			gldi_menu_init (myData.pMenu, myIcon);
@@ -793,7 +797,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  		}
  	}
  }
-@@ -375,6 +1117,14 @@
+@@ -375,6 +1121,14 @@
  		return;
  	}
  	GtkWidget *pMenu = gtk_menu_new_from_model (G_MENU_MODEL (model));
@@ -808,7 +812,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	g_object_unref (model);
  	gldi_menu_init (pMenu, myIcon);
  	
-@@ -384,6 +1134,7 @@
+@@ -384,6 +1138,7 @@
  		if (grp)
  		{
  			gtk_widget_insert_action_group (pMenu, "win", G_ACTION_GROUP (grp));
@@ -816,7 +820,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  			g_object_unref (grp);
  		}
  		else cd_warning ("Error retrieving window action group: %s, %s", name, window_path);
-@@ -395,6 +1146,7 @@
+@@ -395,6 +1150,7 @@
  		if (grp)
  		{
  			gtk_widget_insert_action_group (pMenu, "app", G_ACTION_GROUP (grp));
@@ -824,7 +828,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  			g_object_unref (grp);
  		}
  		else cd_warning ("Error retrieving app action group: %s, %s", name, app_path);
-@@ -405,16 +1157,28 @@
+@@ -405,16 +1161,28 @@
  	if (grp)
  	{
  		gtk_widget_insert_action_group (pMenu, "unity", G_ACTION_GROUP (grp));
@@ -853,7 +857,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	if (myData.pMenu != NULL)
  	{
  		gtk_widget_destroy (myData.pMenu);
-@@ -457,6 +1221,10 @@
+@@ -457,6 +1225,10 @@
  				_on_got_menu,
  				myApplet);
  		}
@@ -864,7 +868,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	}
  }
  
-@@ -525,6 +1293,16 @@
+@@ -525,6 +1297,16 @@
  		g_source_remove (myData.iSidInitIdle);
  	if (myData.iSidInitIdle2 != 0)
  		g_source_remove (myData.iSidInitIdle2);
@@ -881,7 +885,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	gldi_icon_unset_appli (myIcon);
  }
  
-@@ -533,7 +1311,7 @@
+@@ -533,7 +1315,7 @@
  {
  	cd_debug ("%s (%p): %s", __func__, actor, actor ? actor->cName : "");
  	if (!actor && gldi_container_is_wayland_backend()) return; // KWin sets the active window to none when clicking on the dock

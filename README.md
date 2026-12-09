@@ -97,6 +97,8 @@ hover_bg=rgba(255, 255, 255, 0.18)
 nerd_icons=false
 hide_dock_icon=true
 menu_font_family=sans-serif
+# Dropdown menu theme: cairo (match Cairo-Dock) or gtk (system GTK3 theme)
+menu_style=cairo
 
 [SystemMenu]
 enabled=true
