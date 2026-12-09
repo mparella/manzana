@@ -29,7 +29,7 @@ diff -ruN a/Global-Menu/src/CMakeLists.txt b/Global-Menu/src/CMakeLists.txt
  	${DBUSMENU_GTK_LIBRARIES})
 diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 --- a/Global-Menu/src/applet-app.c	2026-12-06 07:40:19.000000000 -0500
-+++ b/Global-Menu/src/applet-app.c	2026-12-08 22:23:28.205781871 -0500
++++ b/Global-Menu/src/applet-app.c	2026-12-08 22:24:47.807887589 -0500
 @@ -32,6 +32,11 @@
  #include "applet-struct.h"
  #include "applet-draw.h"
@@ -42,7 +42,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  
  #define CD_APP_MENU_REGISTRAR_ADDR "com.canonical.AppMenu.Registrar"
  #define CD_APP_MENU_REGISTRAR_OBJ "/com/canonical/AppMenu/Registrar"
-@@ -262,6 +267,713 @@
+@@ -262,6 +267,719 @@
  	DbusmenuGtkMenu *pMenu;
  } CDSharedMemory;
  
@@ -713,6 +713,12 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 +					g_object_ref (sub);
 +					if (orig && gtk_menu_item_get_submenu (orig) == GTK_WIDGET (sub))
 +						gtk_menu_item_set_submenu (orig, NULL);
++					_style_gldi_menu_recursive (GTK_WIDGET (sub));
++					if (g_object_get_data (G_OBJECT (sub), "manzana-style-hook") == NULL)
++					{
++						g_object_set_data (G_OBJECT (sub), "manzana-style-hook", GINT_TO_POINTER (1));
++						g_signal_connect (sub, "show", G_CALLBACK (_style_gldi_menu_recursive), NULL);
++					}
 +					gtk_menu_item_set_submenu (GTK_MENU_ITEM (bar_item), GTK_WIDGET (sub));
 +					g_object_unref (sub);
 +					g_signal_connect (bar_item, "select", G_CALLBACK (_on_bar_item_select), mi);
@@ -756,7 +762,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  static void _on_menu_destroyed (GldiModuleInstance *myApplet, GObject *old_menu_pointer)
  {
  	if (old_menu_pointer == (GObject*)myData.pMenu)
-@@ -361,6 +1073,30 @@
+@@ -361,6 +1079,30 @@
  				(GWeakNotify)_on_menu_destroyed,
  				myApplet);
  			gldi_menu_init (myData.pMenu, myIcon);
@@ -787,7 +793,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  		}
  	}
  }
-@@ -375,6 +1111,14 @@
+@@ -375,6 +1117,14 @@
  		return;
  	}
  	GtkWidget *pMenu = gtk_menu_new_from_model (G_MENU_MODEL (model));
@@ -802,7 +808,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	g_object_unref (model);
  	gldi_menu_init (pMenu, myIcon);
  	
-@@ -384,6 +1128,7 @@
+@@ -384,6 +1134,7 @@
  		if (grp)
  		{
  			gtk_widget_insert_action_group (pMenu, "win", G_ACTION_GROUP (grp));
@@ -810,7 +816,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  			g_object_unref (grp);
  		}
  		else cd_warning ("Error retrieving window action group: %s, %s", name, window_path);
-@@ -395,6 +1140,7 @@
+@@ -395,6 +1146,7 @@
  		if (grp)
  		{
  			gtk_widget_insert_action_group (pMenu, "app", G_ACTION_GROUP (grp));
@@ -818,7 +824,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  			g_object_unref (grp);
  		}
  		else cd_warning ("Error retrieving app action group: %s, %s", name, app_path);
-@@ -405,16 +1151,28 @@
+@@ -405,16 +1157,28 @@
  	if (grp)
  	{
  		gtk_widget_insert_action_group (pMenu, "unity", G_ACTION_GROUP (grp));
@@ -847,7 +853,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	if (myData.pMenu != NULL)
  	{
  		gtk_widget_destroy (myData.pMenu);
-@@ -457,6 +1215,10 @@
+@@ -457,6 +1221,10 @@
  				_on_got_menu,
  				myApplet);
  		}
@@ -858,7 +864,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	}
  }
  
-@@ -525,6 +1287,16 @@
+@@ -525,6 +1293,16 @@
  		g_source_remove (myData.iSidInitIdle);
  	if (myData.iSidInitIdle2 != 0)
  		g_source_remove (myData.iSidInitIdle2);
@@ -875,7 +881,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	gldi_icon_unset_appli (myIcon);
  }
  
-@@ -533,7 +1305,7 @@
+@@ -533,7 +1311,7 @@
  {
  	cd_debug ("%s (%p): %s", __func__, actor, actor ? actor->cName : "");
  	if (!actor && gldi_container_is_wayland_backend()) return; // KWin sets the active window to none when clicking on the dock
