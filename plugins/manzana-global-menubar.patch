@@ -29,7 +29,7 @@ diff -ruN a/Global-Menu/src/CMakeLists.txt b/Global-Menu/src/CMakeLists.txt
  	${DBUSMENU_GTK_LIBRARIES})
 diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 --- a/Global-Menu/src/applet-app.c	2026-12-06 07:40:19.000000000 -0500
-+++ b/Global-Menu/src/applet-app.c	2026-12-08 22:28:49.805888925 -0500
++++ b/Global-Menu/src/applet-app.c	2026-12-09 01:57:13.029508201 -0500
 @@ -32,6 +32,11 @@
  #include "applet-struct.h"
  #include "applet-draw.h"
@@ -42,7 +42,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  
  #define CD_APP_MENU_REGISTRAR_ADDR "com.canonical.AppMenu.Registrar"
  #define CD_APP_MENU_REGISTRAR_OBJ "/com/canonical/AppMenu/Registrar"
-@@ -262,6 +267,723 @@
+@@ -262,6 +267,725 @@
  	DbusmenuGtkMenu *pMenu;
  } CDSharedMemory;
  
@@ -287,8 +287,10 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
 +	myData.pBarWindow = win;
 +	if (s_mbCfg.bHideDockIcon && myIcon && myDock)
 +	{
++		CairoDock *pDock = myDock;
 +		gldi_icon_detach (myIcon);
-+		cairo_dock_redraw_container (myContainer);
++		cairo_dock_update_dock_size (pDock);
++		cairo_dock_redraw_container (CAIRO_CONTAINER (pDock));
 +	}
 +}
 +
@@ -766,7 +768,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  static void _on_menu_destroyed (GldiModuleInstance *myApplet, GObject *old_menu_pointer)
  {
  	if (old_menu_pointer == (GObject*)myData.pMenu)
-@@ -361,6 +1083,30 @@
+@@ -361,6 +1085,30 @@
  				(GWeakNotify)_on_menu_destroyed,
  				myApplet);
  			gldi_menu_init (myData.pMenu, myIcon);
@@ -797,7 +799,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  		}
  	}
  }
-@@ -375,6 +1121,14 @@
+@@ -375,6 +1123,14 @@
  		return;
  	}
  	GtkWidget *pMenu = gtk_menu_new_from_model (G_MENU_MODEL (model));
@@ -812,7 +814,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	g_object_unref (model);
  	gldi_menu_init (pMenu, myIcon);
  	
-@@ -384,6 +1138,7 @@
+@@ -384,6 +1140,7 @@
  		if (grp)
  		{
  			gtk_widget_insert_action_group (pMenu, "win", G_ACTION_GROUP (grp));
@@ -820,7 +822,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  			g_object_unref (grp);
  		}
  		else cd_warning ("Error retrieving window action group: %s, %s", name, window_path);
-@@ -395,6 +1150,7 @@
+@@ -395,6 +1152,7 @@
  		if (grp)
  		{
  			gtk_widget_insert_action_group (pMenu, "app", G_ACTION_GROUP (grp));
@@ -828,7 +830,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  			g_object_unref (grp);
  		}
  		else cd_warning ("Error retrieving app action group: %s, %s", name, app_path);
-@@ -405,16 +1161,28 @@
+@@ -405,16 +1163,28 @@
  	if (grp)
  	{
  		gtk_widget_insert_action_group (pMenu, "unity", G_ACTION_GROUP (grp));
@@ -857,7 +859,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	if (myData.pMenu != NULL)
  	{
  		gtk_widget_destroy (myData.pMenu);
-@@ -457,6 +1225,10 @@
+@@ -457,6 +1227,10 @@
  				_on_got_menu,
  				myApplet);
  		}
@@ -868,7 +870,29 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	}
  }
  
-@@ -525,6 +1297,16 @@
+@@ -482,8 +1256,21 @@
+ 	myData.iSidInitIdle2 = 0;
+ 	return FALSE;
+ }
++#ifdef HAVE_GTK_LAYER_SHELL
++static gboolean _startup_ensure_menubar (G_GNUC_UNUSED gpointer data)
++{
++	_ensure_menubar_window ();
++	if (myData.pBarWindow && !myData.pMenuBar)
++		_show_app_only_menubar (myData.pCurrentWindow, myApplet);
++	return FALSE;
++}
++#endif
++
+ void cd_app_menu_start (void)
+ {
++#ifdef HAVE_GTK_LAYER_SHELL
++	g_idle_add (_startup_ensure_menubar, NULL);
++#endif
+ 	// connect to the registrar or directly get the current window.
+ 	if (myConfig.bDisplayMenu)
+ 	{
+@@ -525,6 +1312,16 @@
  		g_source_remove (myData.iSidInitIdle);
  	if (myData.iSidInitIdle2 != 0)
  		g_source_remove (myData.iSidInitIdle2);
@@ -885,7 +909,7 @@ diff -ruN a/Global-Menu/src/applet-app.c b/Global-Menu/src/applet-app.c
  	gldi_icon_unset_appli (myIcon);
  }
  
-@@ -533,7 +1315,7 @@
+@@ -533,7 +1330,7 @@
  {
  	cd_debug ("%s (%p): %s", __func__, actor, actor ? actor->cName : "");
  	if (!actor && gldi_container_is_wayland_backend()) return; // KWin sets the active window to none when clicking on the dock
